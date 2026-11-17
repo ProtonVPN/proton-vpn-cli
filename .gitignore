@@ -13,3 +13,7 @@ html
 .idea
 venv
 .coverage
+
+# behave output
+pretty.output
+results/

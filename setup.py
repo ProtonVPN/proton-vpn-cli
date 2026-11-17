@@ -31,7 +31,9 @@ setup(
             "pytest-coverage",
             "proton-core-internal",
             "flake8",
-            "pylint"
+            "pylint",
+            "behave",
+            "parse"
         ]
     },
     packages=find_namespace_packages(include=["proton.vpn.*"]),
