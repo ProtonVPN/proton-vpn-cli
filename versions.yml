@@ -1,3 +1,11 @@
+version: 1.1.2
+time: 2026/11/20 08:03
+author: Luke Titley
+email: luke.titley@proton.ch
+description:
+- "test: Add minimal behave example for the CLI (Nicola Sella)"
+- "chore: Remove local agent reference (Luke Titley)"
+---
 version: 1.1.1
 time: 2026/11/06 08:03
 author: Axel Langenskiold
