@@ -31,7 +31,8 @@ from proton.vpn.cli.core.exceptions import \
     CountryCodeError, \
     CountryNameError, \
     RequiresHigherTierError, \
-    VPNConnection2FARequiredError
+    VPNConnection2FARequiredError, \
+    VPNConnectionKillSwitchOwnedError
 from proton.vpn.session.exceptions import ServerNotFoundError
 from proton.vpn.session.servers.types import ServerFeatureEnum
 
@@ -431,6 +432,25 @@ def test_connect_fails_with_2fa_error_message_when_vpn_2fa_is_required(
     assert result.exit_code == 1
     assert "2FA Required: You are connected to the VPN, but all traffic is blocked." \
         in result.output
+
+
+def test_connect_fails_with_how_to_turn_off_the_kill_switch_when_another_user_owns_it(
+    runner: CliRunner,
+    test_context: click.Context,
+    controller_mock: AsyncMock
+):
+    controller_mock.connect.side_effect = VPNConnectionKillSwitchOwnedError()
+
+    result = runner.invoke(
+        app_cmd,
+        [CONNECT_COMMAND, "server_name"],
+        parent=test_context
+    )
+
+    assert result.exit_code == 1
+    assert "Another user on this computer turned on the Proton VPN kill switch" in result.output
+    assert "sudo /usr/libexec/proton-vpn-disable-kill-switch" in result.output
+    assert "Connection failed." not in result.output
 
 
 def test_connect_fails_with_error_when_server_connection_fails(

@@ -30,8 +30,9 @@ from proton.vpn.cli.core.exceptions import \
     AuthenticationFailedError, \
     AuthenticationRequiredError, \
     RequiresHigherTierError, \
-    SignoutRequiredError
-from proton.vpn.connection import states
+    SignoutRequiredError, \
+    VPNConnectionKillSwitchOwnedError
+from proton.vpn.connection import events, states
 from proton.vpn.core.api import ProtonVPNAPI, VPNDataRefresher, Settings
 from proton.vpn.core.settings.custom_dns import CustomDNSEntry
 from proton.vpn.core.vpnconnector import VPNConnector
@@ -171,6 +172,31 @@ async def test_connect_disconnects_when_connection_fails():
 
     controller = Controller(params_mock, click_ctx_mock, api_mock)
     await controller.connect(server)
+    vpn_connector_mock.disconnect.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_connect_disconnects_and_raises_when_another_user_owns_the_kill_switch():
+    api_mock = AsyncMock(spec=ProtonVPNAPI)
+    api_mock.refresher = AsyncMock(spec=VPNDataRefresher)
+    vpn_connector_mock = Mock(spec=VPNConnector)
+    vpn_connector_mock.is_connection_active = False
+    api_mock.get_vpn_connector.return_value = vpn_connector_mock
+    kill_switch_owned = states.Error(states.StateContext(
+        event=events.KillSwitchPermissionDenied(events.EventContext(connection=None))
+    ))
+
+    def notify_event(subscriber):
+        # Connecting fails because another user owns the kill switch; then the disconnection ends.
+        state = states.Disconnected() if notify_event.error_sent else kill_switch_owned
+        subscriber.status_update(state)
+        notify_event.error_sent = True
+    notify_event.error_sent = False
+    vpn_connector_mock.register.side_effect = notify_event
+
+    controller = Controller(Mock(spec=Params), Mock(spec=ClickContext), api_mock)
+    with pytest.raises(VPNConnectionKillSwitchOwnedError):
+        await controller.connect(Mock(spec=LogicalServer))
     vpn_connector_mock.disconnect.assert_called_once()
 
 

@@ -47,7 +47,8 @@ from proton.vpn.cli.core.exceptions import \
     RequiresHigherTierError, \
     SignoutRequiredError, \
     VPNConnection2FARequiredError, \
-    VPNConnectionError
+    VPNConnectionError, \
+    VPNConnectionKillSwitchOwnedError
 from proton.vpn.connection import states, events
 from proton.vpn.connection.enum import ConnectionStateEnum
 from proton.vpn.core.api import ProtonVPNAPI
@@ -141,6 +142,8 @@ async def _wait_for_event(  # pylint: disable=R0913
         error_event = subscriber.connection_state.context.event
         if isinstance(error_event, events.TwoFARequired):
             raise VPNConnection2FARequiredError
+        if isinstance(error_event, events.KillSwitchPermissionDenied):
+            raise VPNConnectionKillSwitchOwnedError
         raise VPNConnectionError
 
 
@@ -492,6 +495,10 @@ class Controller:  # pylint: disable=too-many-public-methods
             ):
                 await self._connect(server)
         except VPNConnection2FARequiredError:
+            raise
+        except VPNConnectionKillSwitchOwnedError:
+            # Clean up as for any failed connection, then let the caller say why it failed.
+            await self.disconnect()
             raise
         except (TimeoutError, VPNConnectionError):
             # If the connection fails, clean up NM setup

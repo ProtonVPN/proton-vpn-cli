@@ -29,10 +29,12 @@ from proton.vpn.cli.core.exceptions import \
     CountryCodeError, \
     CountryNameError, \
     RequiresHigherTierError, \
-    VPNConnection2FARequiredError
+    VPNConnection2FARequiredError, \
+    VPNConnectionKillSwitchOwnedError
 from proton.vpn.cli.core.run_async import run_async
 from proton.vpn.cli.core.controller import Controller, DEFAULT_CLI_NAME
 from proton.vpn.cli.core.wait_for_current_tasks import wait_for_current_tasks
+from proton.vpn.killswitch.disabler import DISABLE_KILL_SWITCH_PATH
 from proton.vpn.session.exceptions import ServerNotFoundError
 from proton.vpn.session.servers.types import LogicalServer, ServerFeatureEnum
 from proton.vpn.cli.commands.account import SIGNIN_COMMAND
@@ -97,6 +99,7 @@ Examples:
 # pylint: disable=too-many-arguments
 # pylint: disable=too-many-locals
 # pylint: disable=too-many-branches
+# pylint: disable=too-many-statements
 async def connect(
     ctx,
     server_name: Optional[str],
@@ -175,6 +178,14 @@ async def connect(
             "2FA Required: You are connected to the VPN, but all traffic is blocked.\n"
             "You need to go to the authentication page provided by security and authenticate"
             " with your hardware key.\nAfter that, the traffic will be enabled."
+        ) from exc
+    except VPNConnectionKillSwitchOwnedError as exc:
+        raise click.ClickException(
+            "Another user on this computer turned on the Proton VPN kill switch, "
+            "and it's blocking your connection.\n"
+            "Only an administrator can turn it off, by running:\n"
+            f"  sudo {DISABLE_KILL_SWITCH_PATH}\n"
+            "Then connect again."
         ) from exc
 
     if connection_state:

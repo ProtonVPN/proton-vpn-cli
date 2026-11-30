@@ -32,6 +32,13 @@ class VPNConnection2FARequiredError(VPNConnectionError):
     """
 
 
+class VPNConnectionKillSwitchOwnedError(VPNConnectionError):
+    """
+    Raised when connecting fails because another user on this computer turned on the
+    kill switch: only that user or an administrator can turn it off.
+    """
+
+
 class CountryCodeError(Exception):
     """
     Error identifying a country by code
