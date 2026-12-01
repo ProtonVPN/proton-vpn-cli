@@ -19,10 +19,15 @@ GNU General Public License for more details.
 You should have received a copy of the GNU General Public License
 along with ProtonVPN.  If not, see <https://www.gnu.org/licenses/>.
 """
+import asyncio
+import functools
 import getpass
-from typing import Callable
+import signal
+import sys
+from typing import Callable, Optional
 
 import click
+from proton.session.exceptions import ProtonAPIError
 
 from proton.vpn.cli._cli_constants import PROGRAM_NAME
 from proton.vpn.cli.core.controller import Controller
@@ -65,7 +70,8 @@ async def signin(ctx, username: str, totp: bool):
     """
     controller = await Controller.create(params=ctx.obj, click_ctx=ctx)
     try:
-        if await controller.login(username, getpass.getpass):
+        # Cached, so signing in again after a verification doesn't ask for the password again.
+        if await _login(controller, username, functools.cache(getpass.getpass)):
             await _authenticate_2fa(controller, username, use_code=totp)
         elif totp:
             click.echo("Ignoring --totp: this account has no two-factor authentication enabled.")
@@ -126,6 +132,88 @@ async def info(ctx):
 
 def _totp_signin_command(username: str) -> str:
     return f"'{PROGRAM_NAME} {SIGNIN_COMMAND} {username} --totp'"
+
+
+VERIFICATION_FAILED = "Human verification failed. Please try again."
+
+
+async def _login(
+        controller: Controller,
+        username: str,
+        get_password: Callable[[], str],
+        wait_for_verification: Optional[Callable[[], None]] = None,
+        is_interactive: Optional[Callable[[], bool]] = None,
+) -> bool:
+    """Signs in, asking the user to complete a human verification in a browser when the API
+    asks for one: a CAPTCHA, or a code sent to their recovery email or phone.
+
+    The API asks for the latter after letting the sign-in through, holding the session until
+    then, so a sign-in that doesn't complete it logs that session out.
+
+    :return: whether two factor authentication is still required.
+    """
+    try:
+        return await _login_with_human_verification(
+            controller, username, get_password,
+            wait_for_verification or _wait_for_verification, is_interactive or sys.stdin.isatty
+        )
+    except (click.ClickException, click.Abort, ProtonAPIError, asyncio.CancelledError):
+        if controller.is_logged_in:
+            await controller.logout()
+        raise
+
+
+async def _login_with_human_verification(
+        controller: Controller,
+        username: str,
+        get_password: Callable[[], str],
+        wait_for_verification: Callable[[], None],
+        is_interactive: Callable[[], bool],
+) -> bool:
+    result = await controller.login(username, get_password)
+    while result.human_verification_required:
+        verification = result.human_verification
+        if not verification:
+            # The API rejected the completed verification: signing in again brings a new one.
+            raise click.ClickException(VERIFICATION_FAILED)
+        if not is_interactive():
+            raise click.ClickException(
+                "To sign in, complete the verification in your browser. "
+                "Run this command in an interactive terminal."
+            )
+
+        click.echo(
+            f"To sign in, complete the verification in your browser:\n\n  {verification.url}\n"
+        )
+        wait_for_verification()
+        if result.authenticated:
+            result = await controller.submit_human_verification(verification)
+        else:
+            result = await controller.login(
+                username, get_password, human_verification=verification
+            )
+
+    return result.twofa_required
+
+
+def _wait_for_verification() -> None:
+    """Waits for the user to complete the verification in a browser.
+
+    Aborts on Ctrl+C, and when there is nobody at the terminal to ask: click turns
+    both into a click.Abort.
+    """
+    # asyncio.run (Python 3.11+) turns Ctrl+C into cancelling the command, which would also
+    # cancel logging the held sign-in out. Python's own handler lets click abort instead.
+    previous_handler = signal.signal(signal.SIGINT, signal.default_int_handler)
+    try:
+        # Empty default lets a bare Enter through.
+        click.prompt(
+            "Press Enter once you've completed it",
+            default="",
+            show_default=False
+        )
+    finally:
+        signal.signal(signal.SIGINT, previous_handler)
 
 
 def _ask_to_insert_security_key() -> None:

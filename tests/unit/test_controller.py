@@ -24,6 +24,7 @@ from click.core import Context as ClickContext
 
 from proton.session.exceptions import ProtonAPIAuthenticationNeeded
 from proton.vpn.cli.commands.feature_setting_definitions import CUSTOM_DNS_FEATURE
+from proton.vpn.session.human_verification import BrowserHumanVerification
 from proton.vpn.cli.core.controller import Controller, Params, Feature
 from proton.vpn.cli.core.exceptions import \
     Authentication2FAFailedError, \
@@ -388,7 +389,9 @@ async def test_login_returns_whether_2fa_is_still_required(twofa_required):
         success=not twofa_required, twofa_required=twofa_required
     )
 
-    assert await _controller(api_mock).login("user", lambda: "pass") is twofa_required
+    result = await _controller(api_mock).login("user", lambda: "pass")
+
+    assert result.twofa_required is twofa_required
 
 
 @pytest.mark.asyncio
@@ -407,6 +410,72 @@ async def test_login_fails_when_the_password_is_rejected():
 
     with pytest.raises(AuthenticationFailedError):
         await _controller(api_mock).login("user", lambda: "pass")
+
+
+@pytest.mark.asyncio
+async def test_login_passes_the_human_verification_to_the_api():
+    api_mock = _api_mock()
+    api_mock.login.return_value = _login_result()
+    verification = BrowserHumanVerification("https://verify.proton.me/", "hv-token", "captcha")
+
+    await _controller(api_mock).login("user", lambda: "pass", human_verification=verification)
+
+    api_mock.login.assert_awaited_once_with("user", "pass", human_verification=verification)
+
+
+@pytest.mark.asyncio
+async def test_login_returns_a_required_human_verification_instead_of_failing():
+    api_mock = _api_mock()
+    verification = BrowserHumanVerification("https://verify.proton.me/", "hv-token", "captcha")
+    required = LoginResult(
+        success=False, authenticated=False, twofa_required=False,
+        human_verification_required=True, human_verification=verification,
+    )
+    api_mock.login.return_value = required
+
+    assert await _controller(api_mock).login("user", lambda: "pass") == required
+
+
+@pytest.mark.asyncio
+async def test_submit_human_verification_passes_it_to_the_api():
+    api_mock = _api_mock()
+    verification = BrowserHumanVerification(
+        "https://verify.proton.me/", "hv-token", "ownership-email,ownership-sms"
+    )
+    api_mock.submit_human_verification.return_value = _login_result()
+
+    assert await _controller(api_mock).submit_human_verification(verification) == _login_result()
+    api_mock.submit_human_verification.assert_awaited_once_with(verification)
+
+
+@pytest.mark.asyncio
+async def test_login_logs_out_a_held_sign_in_left_by_an_earlier_one():
+    api_mock = _api_mock()
+    api_mock.is_user_logged_in.return_value = True
+    api_mock.account_data = None
+    api_mock.login.return_value = _login_result()
+
+    await _controller(api_mock).login("user", lambda: "pass")
+
+    api_mock.logout.assert_awaited_once_with()
+    api_mock.login.assert_awaited_once_with("user", "pass", human_verification=None)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("use", [
+    lambda controller: controller.save_feature_setting(Mock(), Mock()),
+    lambda controller: controller.get_feature_setting(Mock()),
+    lambda controller: controller.find_logical_server(),
+    lambda controller: controller.get_all_countries(),
+    lambda controller: controller.connect(Mock()),
+])
+async def test_a_held_sign_in_left_by_an_earlier_one_requires_signing_in(use):
+    api_mock = _api_mock()
+    api_mock.is_user_logged_in.return_value = True
+    api_mock.account_data = None
+
+    with pytest.raises(AuthenticationRequiredError):
+        await use(_controller(api_mock))
 
 
 @pytest.mark.asyncio

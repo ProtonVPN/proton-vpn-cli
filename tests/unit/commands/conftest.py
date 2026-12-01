@@ -24,6 +24,7 @@ from click.testing import CliRunner
 
 from proton.vpn.cli import app as app_cmd
 from proton.vpn.cli.core.controller import Controller, Params
+from proton.vpn.session.dataclasses import LoginResult
 
 
 @pytest.fixture
@@ -48,7 +49,9 @@ def controller_mock(test_context: click.Context) -> AsyncMock:
     type(controller_mock).program_name = \
         PropertyMock(return_value=test_context.info_name)
     # Sign in without two factor authentication unless a test asks for it.
-    controller_mock.login.return_value = False
+    controller_mock.login.return_value = LoginResult(
+        success=True, authenticated=True, twofa_required=False
+    )
     test_context.obj.overriding_controller = controller_mock
     return controller_mock
 

@@ -58,6 +58,8 @@ from proton.vpn.core.settings import Settings
 from proton.vpn.session import ServerList
 from proton.vpn.session.dataclasses.servers import Country
 from proton.vpn.session.exceptions import SecurityKeyError
+from proton.vpn.session.dataclasses import LoginResult
+from proton.vpn.session.human_verification import BrowserHumanVerification
 from proton.vpn.session.servers.country_codes import \
     validate_country_code, \
     get_country_code_for_name
@@ -218,6 +220,15 @@ class Controller:  # pylint: disable=too-many-public-methods
         """Returns whether the user is logged in or not"""
         return self._api.is_user_logged_in()
 
+    def _ensure_logged_in(self):
+        """
+        :raises AuthenticationRequiredError: unless the user is logged in with their VPN data.
+            A session without it is a sign-in that didn't complete its human verification,
+            which the API holds until then.
+        """
+        if not self.is_logged_in or self._api.account_data is None:
+            raise AuthenticationRequiredError
+
     @property
     def user_tier(self) -> int:
         """Returns the Proton VPN tier"""
@@ -284,8 +295,7 @@ class Controller:  # pylint: disable=too-many-public-methods
         })
 
     async def _save_settings_by_paths(self, feature: Feature, values_by_path: dict[str, Any]):
-        if not self.is_logged_in:
-            raise AuthenticationRequiredError
+        self._ensure_logged_in()
 
         settings = await self.get_settings()
 
@@ -309,8 +319,7 @@ class Controller:  # pylint: disable=too-many-public-methods
         Raises:
             AuthenticationRequiredError: if user is not logged in
         """
-        if not self.is_logged_in:
-            raise AuthenticationRequiredError
+        self._ensure_logged_in()
 
         settings = await self.get_settings()
 
@@ -404,8 +413,7 @@ class Controller:  # pylint: disable=too-many-public-methods
                        meeting all requirements.
         :return: The fastest logical server meeting the provided constraints.
         """
-        if not self._api.is_user_logged_in():
-            raise AuthenticationRequiredError
+        self._ensure_logged_in()
 
         free_user = self.user_tier == 0
         requesting_paying_feature =\
@@ -461,8 +469,7 @@ class Controller:  # pylint: disable=too-many-public-methods
 
     async def get_all_countries(self) -> List[Country]:
         """Returns a list of countries."""
-        if not self._api.is_user_logged_in():
-            raise AuthenticationRequiredError
+        self._ensure_logged_in()
 
         server_list = await self.get_updated_server_list()
         return server_list.group_by_country(group_by_city=True)
@@ -476,8 +483,7 @@ class Controller:  # pylint: disable=too-many-public-methods
         :param server: The specified server to connect to.
         :return: Connection state on successful connection, None otherwise
         """
-        if not self._api.is_user_logged_in():
-            raise AuthenticationRequiredError
+        self._ensure_logged_in()
 
         # make sure our certificate hasn't expired, or isn't about to.
         # this needs to happen before we establish connection state
@@ -520,23 +526,44 @@ class Controller:  # pylint: disable=too-many-public-methods
                                        event_types=[ConnectionStateEnum.DISCONNECTED]):
                 await self._disconnect()
 
-    async def login(self, username: str,
-                    get_password: Callable[[], str]) -> bool:
+    async def login(
+            self, username: str, get_password: Callable[[], str],
+            human_verification: Optional[BrowserHumanVerification] = None
+    ) -> LoginResult:
         """
         Logs the user in.
         :param username:
         :param get_password: A callable that will return the account password
-        :return: whether two factor authentication is still required.
+        :param human_verification: the verification the user completed in a browser, after a
+            previous login required one without being authenticated.
+        :return: the login result: whether two factor authentication or a human verification
+            is still required.
         """
         if self._api.is_user_logged_in():
-            raise SignoutRequiredError
+            if self._api.account_data is not None:
+                raise SignoutRequiredError
+            # Signed in without VPN data: an earlier sign-in that didn't complete its human
+            # verification, still held by the API.
+            await self._api.logout()
 
         password = get_password()
-        login_result = await self._api.login(username, password)
-        if not login_result.authenticated:
+        login_result = await self._api.login(
+            username, password, human_verification=human_verification
+        )
+        if not login_result.authenticated and not login_result.human_verification_required:
             raise AuthenticationFailedError
 
-        return login_result.twofa_required
+        return login_result
+
+    async def submit_human_verification(
+            self, human_verification: BrowserHumanVerification
+    ) -> LoginResult:
+        """
+        Submits the verification the user completed in a browser, after a login required one
+        while authenticated: the API holds that session until then.
+        :return: the login result.
+        """
+        return await self._api.submit_human_verification(human_verification)
 
     async def submit_2fa_code(self, code: str) -> bool:
         """
