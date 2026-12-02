@@ -60,7 +60,7 @@ def before_step(context, step):
 
 
 def after_scenario(context, scenario):
-    if cli_helpers.machine is None and vpn_connection_is_active():  # a leased machine is reset when given back
+    if context.machines is None and vpn_connection_is_active():  # a plugin's machines are reset when given back
         execute_protonvpn_with_args(["disconnect"])
 
 

@@ -1,9 +1,13 @@
 variables:
+  # ci-libraries' runner-pipeline.yml: behave's options on the runner
+  RUNNER_BEHAVE_FLAGS: -D gluon-provision=ci-cli@${DISTRO}@proton-vpn-cli@${SOURCE}
   GIT_SUBMODULE_STRATEGY: recursive
   GIT_SUBMODULE_DEPTH: 1
   DEV_VERSION_ENABLED: "true"
 
 include:
  - project: 'ProtonVPN/Linux/integration/ci-libraries'
-   ref: develop
-   file: 'develop-pipeline.yml'
+   ref: 'develop'
+   file:
+     - 'develop-pipeline.yml'
+     - 'runner-pipeline.yml'
